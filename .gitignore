@@ -1,0 +1,17 @@
+# Build outputs and compiled test binaries
+dist/
+bin/
+obj/
+tests/*.exe
+*.pdb
+
+# Local runtime config and logs
+config.ini
+*.log
+*.old
+
+# IDE / OS noise
+.vs/
+*.user
+Thumbs.db
+desktop.ini
