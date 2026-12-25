@@ -1,63 +1,38 @@
 # Vidyasagar EyeCare (20-20-20 Rule Utility)
 
-A simple, lightweight Windows 10/11 utility built for **Vidyasagar Academy** computer labs.
+A simple, install-and-forget Windows 10/11 utility for **Vidyasagar Academy** computer labs.
 
-Every **20 minutes** of active screen use, it shows a calm 30-second corner heads-up (without stealing focus while students type), then locks all connected monitors for **1 full minute** with a clear message asking students to look far away from the screen (20+ feet), and restores everything automatically when time is up.
+Every **20 minutes** of active screen use, it shows a gentle 30-second corner warning (without interrupting typing), then locks all connected monitors for **1 full minute** reminding students to look far away (20+ feet), and restores their screen automatically when the minute ends.
 
-## Key Features
-- **Zero extra software needed:** tiny native Windows `.exe` using the .NET Framework built into Windows 10/11.
-- **Full-screen multi-monitor lock:** covers every connected monitor with a calm, low-glare dark screen and live countdown.
-- **Blocks common bypass keys during the break:** `Alt+Tab`, `Alt+Esc`, `Alt+F4`, `Alt+Space`, `Win` keys, `Ctrl+Esc`, `Ctrl+Shift+Esc`, `Esc`, and `F11`.
-- **Works for every login (Admin and standard):** runs via a Windows Scheduled Task (`BUILTIN\Users`, `HighestAvailable`) with zero UAC prompts, no 72-hour stop limit, and laptop battery restrictions turned off.
-- **Idle and sleep aware:** pauses the timer when a PC sits idle (3 min) and resets to 20 min after a long rest (5 min), sleep, or `Win+L` lock (a short lock during a break resumes the remaining break seconds).
-- **Instructor controls:** press **`Ctrl+Alt+Shift+E`** (or double-click the eye icon in the system tray) and enter the **PIN** to unlock early, pause for exams/demos (30/60/120 min or until resumed), trigger a test break, change settings, or exit for the session.
+**No PIN, no setup wizard, no extra software required.**
 
-## What's Inside the Release Folder (`dist\VidyasagarEyeCare\`)
-- `VsaEyeCare.exe` — the utility itself
-- `Install.bat` / `install.ps1` — one-click installer (self-elevates to Administrator)
-- `Uninstall.bat` / `uninstall.ps1` — clean uninstaller
-- `config.example.ini` — reference settings file
-- `README.md` — this guide
+## How to Install on Every Lab PC
+1. Copy the **`dist\VidyasagarEyeCare\`** folder to a USB drive.
+2. On each student PC, double-click **`Install.bat`** and click **Yes** on the Administrator prompt.
+3. Done! It installs to `C:\Program Files\VidyasagarEyeCare\`, starts immediately, and auto-starts for **every user** (Admin and standard accounts) on every login.
 
-## Holiday Testing Checklist (Before Monday)
-1. Build (or copy) the `dist\VidyasagarEyeCare\` folder to a USB drive.
-2. **Quick test without waiting 20 minutes** (optional, before installing):
-   - Open Command Prompt in the USB folder and run:
-     ```bat
-     VsaEyeCare.exe --test
-     ```
-   - On first run with no `config.ini`, enter a test PIN (4+ characters) and click **Save & Start**.
-   - In test mode: **15s quiet → 10s warning toast → 15s locked break → automatic restore**.
-   - While coding/typing in Notepad during the 10s warning, confirm the warning does **not** interrupt typing.
-   - During the 15s break, check `Alt+Tab`, `Win`, and `Alt+F4` are blocked, and that **`Ctrl+Alt+Shift+E`** + your PIN unlocks cleanly.
-   - Exit via **Instructor Controls → Exit Utility** (and delete the temporary `config.ini` in the USB folder if you want a clean slate before installing).
-3. **Full install test on one lab PC:**
-   - Double-click **`Install.bat`**, accept the Administrator prompt, and set your real Academy Instructor PIN.
-   - Confirm the eye icon appears in the system tray (bottom-right).
-   - Double-click the eye icon → enter PIN → click **Trigger Break Now** to confirm the real 60-second lock screen looks crisp on that monitor (and any second monitor).
-   - Restart / log out and log back in as both a student (standard) account and an Admin account to confirm it auto-starts cleanly with no UAC prompt.
+*(To remove it from a PC later, double-click **`Uninstall.bat`**.)*
 
-## Monday Rollout Across All Labs
-1. After installing and testing **one** PC, copy:
-   ```text
-   C:\ProgramData\VidyasagarEyeCare\config.ini
-   ```
-   into your USB folder right next to `Install.bat`. *(The file stores only a salted PBKDF2 hash of your PIN—never the plaintext PIN.)*
-2. Walk to each lab PC and double-click **`Install.bat`**.
-3. When it says **`Found config.ini next to Install.bat. Use it for this PC? [Y/n]`**, press **Enter**.
-4. Done! Every PC gets the exact same timings, message, hotkey, and hashed instructor PIN.
+## What It Does
+- **20 min work → 30s corner warning → 60s dark full-screen lock → automatic restore.**
+- **Covers every connected monitor** and blocks `Alt+Tab`, `Alt+Esc`, `Alt+F4`, `Alt+Space`, `Win` keys, `Ctrl+Esc`, `Ctrl+Shift+Esc`, `Esc`, and `F11` during the 1-minute break. (`Ctrl+Alt+Del` stays untouched as required by Windows.)
+- **Idle and sleep aware:** pauses the timer after 3 minutes of no keyboard/mouse activity, resets to 20 minutes after 5 minutes idle or sleep/lock ≥ 1 minute, and resumes remaining break seconds if locked briefly mid-break.
+- **Simple tray icon menu** (bottom-right eye icon): view countdown, **Take Break Now** (handy for testing), **Pause 1 Hour** / **Resume Breaks**, or **Exit**.
+- **Quick early unlock during a break:** press **`Ctrl+Alt+Shift+E`**.
 
-*(If you ever want to uninstall from a PC, double-click **`Uninstall.bat`**.)*
+## Quick Test (Without Waiting 20 Minutes)
+- Double-click **`VsaEyeCare.exe`** directly, right-click the eye icon in the system tray, and click **Take Break Now** (60-second lock, press `Ctrl+Alt+Shift+E` anytime to end early).
+- Or run `VsaEyeCare.exe --test` from Command Prompt for a fast cycle (**15s quiet → 10s warning → 15s lock → auto restore**).
 
-## Honest Windows Notes
-- **`Ctrl+Alt+Del`:** Windows reserves `Ctrl+Alt+Del` for OS security, so normal software cannot block it (and trying to disable Task Manager globally is avoided so IT admins are never locked out).
-- **Windows SmartScreen:** Because `VsaEyeCare.exe` is unsigned and built locally for the academy, Windows SmartScreen may show a one-time "More info → Run anyway" prompt if copied over the internet. `Install.bat` automatically runs `Unblock-File` to clear USB download flags.
-- **Rebuilding from source:** On any Windows 10/11 PC, run:
-  ```powershell
-  powershell -ExecutionPolicy Bypass -File build.ps1
-  ```
-  No Visual Studio, Python, or NuGet packages required—it compiles directly with Windows' built-in `.NET Framework` C# compiler (`csc.exe`).
-- **Logs:** Troubleshooting logs (never containing PINs) are stored at `%LocalAppData%\VidyasagarEyeCare\eyecare.log`.
+## Optional Customization
+You don't need any config file. If you ever want different timings or message text, copy `config.example.ini` to `config.ini` next to `Install.bat` (or next to `VsaEyeCare.exe`), edit it, and run `Install.bat`.
+
+## Rebuilding from Source
+Double-click **`Build.bat`** (or run `powershell -ExecutionPolicy Bypass -File build.ps1`). No Visual Studio or extra packages needed—uses Windows' built-in `.NET Framework` C# compiler (`csc.exe`).
+
+## Logs & Notes
+- Troubleshooting logs are saved to `%LocalAppData%\VidyasagarEyeCare\eyecare.log`.
+- Windows SmartScreen may show a one-time notice for unsigned local apps; `Install.bat` automatically clears USB download flags with `Unblock-File`.
 
 ## License
 MIT License — see [LICENSE](LICENSE).

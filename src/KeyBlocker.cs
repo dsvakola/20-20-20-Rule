@@ -16,7 +16,7 @@ namespace VidyasagarEyeCare
         public const int VK_F4 = 0x73;
         public const int VK_F11 = 0x7A;
 
-        public static bool ShouldSuppress(int vkCode, bool altDown, bool ctrlDown, bool shiftDown, bool pinDialogOpen)
+        public static bool ShouldSuppress(int vkCode, bool altDown, bool ctrlDown, bool shiftDown)
         {
             // Never attempt to suppress Ctrl+Alt+Del (Windows Secure Attention Sequence).
             if (ctrlDown && altDown && vkCode == VK_DELETE)
@@ -24,29 +24,19 @@ namespace VidyasagarEyeCare
                 return false;
             }
 
-            // OS escape shortcuts remain suppressed even when the instructor PIN dialog is open.
-            if (vkCode == VK_LWIN || vkCode == VK_RWIN || vkCode == VK_APPS)
+            if (vkCode == VK_LWIN || vkCode == VK_RWIN || vkCode == VK_APPS ||
+                vkCode == VK_ESCAPE || vkCode == VK_F11)
             {
                 return true;
             }
-            if (altDown && (vkCode == VK_TAB || vkCode == VK_ESCAPE || vkCode == VK_F4 || vkCode == VK_SPACE))
+            if (altDown && (vkCode == VK_TAB || vkCode == VK_F4 || vkCode == VK_SPACE))
             {
                 return true;
             }
             if (ctrlDown && vkCode == VK_ESCAPE)
             {
-                // Covers both Ctrl+Esc (Start Menu) and Ctrl+Shift+Esc (Task Manager shortcut).
                 return true;
             }
-
-            if (!pinDialogOpen)
-            {
-                if (vkCode == VK_ESCAPE || vkCode == VK_F11)
-                {
-                    return true;
-                }
-            }
-
             return false;
         }
     }
@@ -64,24 +54,17 @@ namespace VidyasagarEyeCare
         private const int VK_SHIFT = 0x10;
         private const int VK_MENU = 0x12;
 
-        private readonly HotkeyChord _chord;
-        private readonly Action _onInstructorChord;
+        private readonly HotkeyChord _unlockChord;
+        private readonly Action _onUnlockChord;
         private readonly LowLevelKeyboardProc _proc;
         private IntPtr _hookId;
-        private volatile bool _pinDialogOpen;
 
-        public KeyboardHook(HotkeyChord chord, Action onInstructorChord)
+        public KeyboardHook(HotkeyChord unlockChord, Action onUnlockChord)
         {
-            _chord = chord ?? HotkeyChord.DefaultChord();
-            _onInstructorChord = onInstructorChord;
+            _unlockChord = unlockChord ?? HotkeyChord.DefaultChord();
+            _onUnlockChord = onUnlockChord;
             _proc = new LowLevelKeyboardProc(HookCallback);
             _hookId = IntPtr.Zero;
-        }
-
-        public bool PinDialogOpen
-        {
-            get { return _pinDialogOpen; }
-            set { _pinDialogOpen = value; }
         }
 
         public bool IsInstalled
@@ -135,16 +118,16 @@ namespace VidyasagarEyeCare
                     bool shiftDown = IsKeyDown(VK_SHIFT);
                     bool altDown = ((data.flags & LLKHF_ALTDOWN) != 0) || IsKeyDown(VK_MENU);
 
-                    if (_chord.Matches(ctrlDown, altDown, shiftDown, vkCode))
+                    if (_unlockChord.Matches(ctrlDown, altDown, shiftDown, vkCode))
                     {
-                        if (_onInstructorChord != null)
+                        if (_onUnlockChord != null)
                         {
-                            _onInstructorChord();
+                            _onUnlockChord();
                         }
                         return (IntPtr)1;
                     }
 
-                    if (KeyBlocker.ShouldSuppress(vkCode, altDown, ctrlDown, shiftDown, _pinDialogOpen))
+                    if (KeyBlocker.ShouldSuppress(vkCode, altDown, ctrlDown, shiftDown))
                     {
                         return (IntPtr)1;
                     }

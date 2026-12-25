@@ -1,5 +1,4 @@
 using System;
-using System.IO;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -39,7 +38,7 @@ namespace VidyasagarEyeCare
                     if (testMode)
                     {
                         MessageBox.Show(
-                            "Vidyasagar EyeCare is already running in this session.\r\nUse Instructor Controls to trigger a break or exit first.",
+                            "Vidyasagar EyeCare is already running in this session.",
                             "Vidyasagar EyeCare",
                             MessageBoxButtons.OK,
                             MessageBoxIcon.Information);
@@ -68,15 +67,7 @@ namespace VidyasagarEyeCare
 
                 if (configPath == null)
                 {
-                    string portableSavePath = Path.Combine(exeDir, "config.ini");
-                    using (FirstRunPinForm setup = new FirstRunPinForm(AppConfig.LoadDefault(), portableSavePath))
-                    {
-                        if (setup.ShowDialog() != DialogResult.OK || setup.ResultConfig == null)
-                        {
-                            return 0;
-                        }
-                        config = setup.ResultConfig;
-                    }
+                    config = AppConfig.LoadDefault();
                 }
                 else
                 {
@@ -88,16 +79,11 @@ namespace VidyasagarEyeCare
                     {
                         Logger.Write("ERROR", "Failed to read config.ini: " + ex.Message);
                         config = AppConfig.LoadDefault();
-                        config.SourcePath = configPath;
                     }
 
                     for (int i = 0; i < config.Warnings.Count; i++)
                     {
                         Logger.Write("WARN", config.Warnings[i]);
-                    }
-                    if (!config.HasValidPin)
-                    {
-                        Logger.Write("ERROR", "Config PIN is missing or invalid; running fail-closed (breaks active, PIN controls disabled).");
                     }
                 }
 

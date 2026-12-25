@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.Security.Cryptography;
 using System.Text;
 using System.Windows.Forms;
 
@@ -20,9 +19,6 @@ namespace VidyasagarEyeCare
         public int IdleResetSeconds { get; set; }
         public bool PlaySound { get; set; }
         public string HotkeyText { get; set; }
-        public string PinSaltBase64 { get; set; }
-        public string PinHashBase64 { get; set; }
-        public int PinIterations { get; set; }
         public string SourcePath { get; set; }
         public List<string> Warnings { get; private set; }
 
@@ -38,36 +34,8 @@ namespace VidyasagarEyeCare
             IdleResetSeconds = 300;
             PlaySound = false;
             HotkeyText = "Ctrl+Alt+Shift+E";
-            PinSaltBase64 = string.Empty;
-            PinHashBase64 = string.Empty;
-            PinIterations = PinService.DefaultIterations;
             SourcePath = string.Empty;
             Warnings = new List<string>();
-        }
-
-        public bool HasValidPin
-        {
-            get
-            {
-                if (string.IsNullOrEmpty(PinSaltBase64) || string.IsNullOrEmpty(PinHashBase64))
-                {
-                    return false;
-                }
-                if (PinIterations < 10000)
-                {
-                    return false;
-                }
-                try
-                {
-                    byte[] salt = Convert.FromBase64String(PinSaltBase64.Trim());
-                    byte[] hash = Convert.FromBase64String(PinHashBase64.Trim());
-                    return salt.Length >= 16 && hash.Length >= 16;
-                }
-                catch (FormatException)
-                {
-                    return false;
-                }
-            }
         }
 
         public HotkeyChord GetHotkeyChord()
@@ -78,26 +46,6 @@ namespace VidyasagarEyeCare
                 return chord;
             }
             return HotkeyChord.DefaultChord();
-        }
-
-        public AppConfig Clone()
-        {
-            AppConfig copy = new AppConfig();
-            copy.OrgName = OrgName;
-            copy.BreakTitle = BreakTitle;
-            copy.BreakMessage = BreakMessage;
-            copy.WorkMinutes = WorkMinutes;
-            copy.WarningSeconds = WarningSeconds;
-            copy.BreakSeconds = BreakSeconds;
-            copy.IdlePauseSeconds = IdlePauseSeconds;
-            copy.IdleResetSeconds = IdleResetSeconds;
-            copy.PlaySound = PlaySound;
-            copy.HotkeyText = HotkeyText;
-            copy.PinSaltBase64 = PinSaltBase64;
-            copy.PinHashBase64 = PinHashBase64;
-            copy.PinIterations = PinIterations;
-            copy.SourcePath = SourcePath;
-            return copy;
         }
 
         public static AppConfig LoadDefault()
@@ -170,7 +118,6 @@ namespace VidyasagarEyeCare
 
                 string key = line.Substring(0, eqIndex).Trim().ToLowerInvariant();
                 string value = line.Substring(eqIndex + 1).Trim();
-
                 ApplySetting(cfg, key, value);
             }
 
@@ -226,15 +173,6 @@ namespace VidyasagarEyeCare
                     break;
                 case "hotkey":
                     if (!string.IsNullOrEmpty(value)) cfg.HotkeyText = value;
-                    break;
-                case "pin_salt":
-                    cfg.PinSaltBase64 = value;
-                    break;
-                case "pin_hash":
-                    cfg.PinHashBase64 = value;
-                    break;
-                case "pin_iterations":
-                    cfg.PinIterations = ParseClampedInt(cfg, key, value, PinService.DefaultIterations, 10000, 1000000);
                     break;
                 default:
                     break;
@@ -295,57 +233,10 @@ namespace VidyasagarEyeCare
             cfg.Warnings.Add(string.Format("Invalid boolean for {0} ('{1}'); using {2}.", key, value, fallback));
             return fallback;
         }
-
-        public string ToIniString()
-        {
-            StringBuilder sb = new StringBuilder();
-            sb.AppendLine("# Vidyasagar EyeCare Configuration");
-            sb.AppendLine("# Edit via Install.bat or Instructor Settings (Administrator required for ProgramData).");
-            sb.AppendLine();
-            sb.AppendFormat("org_name={0}\r\n", SanitizeLine(OrgName));
-            sb.AppendFormat("break_title={0}\r\n", SanitizeLine(BreakTitle));
-            sb.AppendFormat("break_message={0}\r\n", SanitizeLine(BreakMessage));
-            sb.AppendFormat("work_minutes={0}\r\n", WorkMinutes);
-            sb.AppendFormat("warning_seconds={0}\r\n", WarningSeconds);
-            sb.AppendFormat("break_seconds={0}\r\n", BreakSeconds);
-            sb.AppendFormat("idle_pause_seconds={0}\r\n", IdlePauseSeconds);
-            sb.AppendFormat("idle_reset_seconds={0}\r\n", IdleResetSeconds);
-            sb.AppendFormat("play_sound={0}\r\n", PlaySound ? "true" : "false");
-            sb.AppendFormat("hotkey={0}\r\n", SanitizeLine(HotkeyText));
-            sb.AppendLine();
-            sb.AppendLine("# Instructor PIN hash (PBKDF2-SHA1). Never store plaintext PIN here.");
-            sb.AppendFormat("pin_salt={0}\r\n", PinSaltBase64 ?? string.Empty);
-            sb.AppendFormat("pin_hash={0}\r\n", PinHashBase64 ?? string.Empty);
-            sb.AppendFormat("pin_iterations={0}\r\n", PinIterations);
-            return sb.ToString();
-        }
-
-        private static string SanitizeLine(string value)
-        {
-            if (string.IsNullOrEmpty(value)) return string.Empty;
-            return value.Replace("\r", " ").Replace("\n", " ").Trim();
-        }
-
-        public void SaveToFile(string path)
-        {
-            string dir = Path.GetDirectoryName(path);
-            if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
-            {
-                Directory.CreateDirectory(dir);
-            }
-            Encoding utf8NoBom = new UTF8Encoding(false);
-            File.WriteAllText(path, ToIniString(), utf8NoBom);
-            SourcePath = path;
-        }
     }
 
     public sealed class HotkeyChord
     {
-        public const uint MOD_ALT = 0x0001;
-        public const uint MOD_CONTROL = 0x0002;
-        public const uint MOD_SHIFT = 0x0004;
-        public const uint MOD_NOREPEAT = 0x4000;
-
         public bool Ctrl { get; private set; }
         public bool Alt { get; private set; }
         public bool Shift { get; private set; }
@@ -436,158 +327,6 @@ namespace VidyasagarEyeCare
         public bool Matches(bool ctrl, bool alt, bool shift, int vkCode)
         {
             return Ctrl == ctrl && Alt == alt && Shift == shift && (int)Key == vkCode;
-        }
-
-        public uint GetWin32Modifiers()
-        {
-            uint mods = MOD_NOREPEAT;
-            if (Ctrl) mods |= MOD_CONTROL;
-            if (Alt) mods |= MOD_ALT;
-            if (Shift) mods |= MOD_SHIFT;
-            return mods;
-        }
-    }
-
-    public static class PinService
-    {
-        public const int DefaultIterations = 100000;
-        public const int SaltBytes = 16;
-        public const int HashBytes = 32;
-
-        public static void SetNewPin(AppConfig cfg, string pin)
-        {
-            if (cfg == null) throw new ArgumentNullException("cfg");
-            if (string.IsNullOrEmpty(pin)) throw new ArgumentException("PIN cannot be empty.", "pin");
-
-            byte[] salt = new byte[SaltBytes];
-            using (RNGCryptoServiceProvider rng = new RNGCryptoServiceProvider())
-            {
-                rng.GetBytes(salt);
-            }
-
-            byte[] pinBytes = Encoding.UTF8.GetBytes(pin);
-            byte[] hash;
-            using (Rfc2898DeriveBytes kdf = new Rfc2898DeriveBytes(pinBytes, salt, DefaultIterations))
-            {
-                hash = kdf.GetBytes(HashBytes);
-            }
-
-            cfg.PinSaltBase64 = Convert.ToBase64String(salt);
-            cfg.PinHashBase64 = Convert.ToBase64String(hash);
-            cfg.PinIterations = DefaultIterations;
-        }
-
-        public static bool VerifyPin(AppConfig cfg, string pin)
-        {
-            if (cfg == null || !cfg.HasValidPin || pin == null)
-            {
-                return false;
-            }
-
-            byte[] salt;
-            byte[] expectedHash;
-            try
-            {
-                salt = Convert.FromBase64String(cfg.PinSaltBase64.Trim());
-                expectedHash = Convert.FromBase64String(cfg.PinHashBase64.Trim());
-            }
-            catch (FormatException)
-            {
-                return false;
-            }
-
-            byte[] pinBytes = Encoding.UTF8.GetBytes(pin);
-            byte[] actualHash;
-            using (Rfc2898DeriveBytes kdf = new Rfc2898DeriveBytes(pinBytes, salt, cfg.PinIterations))
-            {
-                actualHash = kdf.GetBytes(expectedHash.Length);
-            }
-
-            return ConstantTimeEquals(expectedHash, actualHash);
-        }
-
-        public static bool ConstantTimeEquals(byte[] a, byte[] b)
-        {
-            if (a == null || b == null || a.Length != b.Length)
-            {
-                return false;
-            }
-            int diff = 0;
-            for (int i = 0; i < a.Length; i++)
-            {
-                diff |= a[i] ^ b[i];
-            }
-            return diff == 0;
-        }
-    }
-
-    public enum PinAttemptResult
-    {
-        Success,
-        InvalidPin,
-        LockedOut,
-        NoPinConfigured
-    }
-
-    public sealed class PinGuard
-    {
-        public const int MaxAttempts = 5;
-        public const int CooldownSeconds = 30;
-
-        private int _failedAttempts;
-        private DateTime? _cooldownUntilUtc;
-
-        public int FailedAttempts
-        {
-            get { return _failedAttempts; }
-        }
-
-        public int GetCooldownRemainingSeconds(DateTime utcNow)
-        {
-            if (!_cooldownUntilUtc.HasValue)
-            {
-                return 0;
-            }
-            double remaining = (_cooldownUntilUtc.Value - utcNow).TotalSeconds;
-            if (remaining <= 0)
-            {
-                return 0;
-            }
-            return (int)Math.Ceiling(remaining);
-        }
-
-        public PinAttemptResult Verify(AppConfig cfg, string pin, DateTime utcNow)
-        {
-            if (_cooldownUntilUtc.HasValue)
-            {
-                if (utcNow < _cooldownUntilUtc.Value)
-                {
-                    return PinAttemptResult.LockedOut;
-                }
-                _cooldownUntilUtc = null;
-                _failedAttempts = 0;
-            }
-
-            if (cfg == null || !cfg.HasValidPin)
-            {
-                return PinAttemptResult.NoPinConfigured;
-            }
-
-            if (PinService.VerifyPin(cfg, pin))
-            {
-                _failedAttempts = 0;
-                _cooldownUntilUtc = null;
-                return PinAttemptResult.Success;
-            }
-
-            _failedAttempts++;
-            if (_failedAttempts >= MaxAttempts)
-            {
-                _cooldownUntilUtc = utcNow.AddSeconds(CooldownSeconds);
-                return PinAttemptResult.LockedOut;
-            }
-
-            return PinAttemptResult.InvalidPin;
         }
     }
 

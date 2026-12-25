@@ -1,9 +1,5 @@
-param(
+﻿param(
     [string]$ConfigFile = '',
-    [string]$Pin = '',
-    [int]$WorkMinutes = 20,
-    [int]$BreakSeconds = 60,
-    [int]$WarningSeconds = 30,
     [switch]$NoStart
 )
 
@@ -40,124 +36,30 @@ Get-Process -Name 'VsaEyeCare' -ErrorAction SilentlyContinue | ForEach-Object {
 }
 Start-Sleep -Milliseconds 300
 
-# Create folders and copy binary
+# Create install folder and copy binary
 New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
-New-Item -ItemType Directory -Path $DataDir -Force | Out-Null
 Copy-Item -Path $SourceExe -Destination $TargetExe -Force
 
-# Determine config source
+# Optional config.ini (not required — built-in defaults run 20m / 30s warning / 60s lock)
 $LocalUsbCfg = Join-Path $ScriptDir 'config.ini'
-$UsedConfigSource = ''
-
-if ($ConfigFile -ne '') {
-    if (-not (Test-Path $ConfigFile)) {
-        throw "Specified -ConfigFile not found: $ConfigFile"
-    }
+$CopiedCfg = $false
+if ($ConfigFile -ne '' -and (Test-Path $ConfigFile)) {
+    New-Item -ItemType Directory -Path $DataDir -Force | Out-Null
     Copy-Item -Path $ConfigFile -Destination $TargetCfg -Force
-    $UsedConfigSource = $ConfigFile
+    $CopiedCfg = $true
 }
-elseif ((Test-Path $LocalUsbCfg) -and ($Pin -eq '')) {
-    $ans = Read-Host "Found config.ini next to Install.bat. Use it for this PC? [Y/n]"
-    if ($ans -eq '' -or $ans -match '^[Yy]') {
-        Copy-Item -Path $LocalUsbCfg -Destination $TargetCfg -Force
-        $UsedConfigSource = $LocalUsbCfg
-    }
-}
-elseif ((Test-Path $TargetCfg) -and ($Pin -eq '')) {
-    $ans = Read-Host "Existing config found at $TargetCfg. Keep existing settings & PIN? [Y/n]"
-    if ($ans -eq '' -or $ans -match '^[Yy]') {
-        $UsedConfigSource = 'existing'
-    }
+elseif (Test-Path $LocalUsbCfg) {
+    New-Item -ItemType Directory -Path $DataDir -Force | Out-Null
+    Copy-Item -Path $LocalUsbCfg -Destination $TargetCfg -Force
+    $CopiedCfg = $true
 }
 
-if ($UsedConfigSource -eq '') {
-    $PlainPin = $Pin
-    if ($PlainPin -eq '') {
-        while ($true) {
-            $s1 = Read-Host 'Create Instructor PIN (min 4 characters)' -AsSecureString
-            $s2 = Read-Host 'Confirm Instructor PIN' -AsSecureString
-            $b1 = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($s1)
-            $b2 = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($s2)
-            try {
-                $p1 = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($b1)
-                $p2 = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($b2)
-            }
-            finally {
-                [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($b1)
-                [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($b2)
-            }
-            if ($p1.Length -lt 4) {
-                Write-Host 'PIN must be at least 4 characters. Please try again.' -ForegroundColor Yellow
-                continue
-            }
-            if ($p1 -ne $p2) {
-                Write-Host 'PIN entries did not match. Please try again.' -ForegroundColor Yellow
-                continue
-            }
-            $PlainPin = $p1
-            break
-        }
-    }
-
-    if ($WorkMinutes -lt 1) { $WorkMinutes = 1 }
-    if ($WorkMinutes -gt 120) { $WorkMinutes = 120 }
-    if ($BreakSeconds -lt 10) { $BreakSeconds = 10 }
-    if ($BreakSeconds -gt 600) { $BreakSeconds = 600 }
-    if ($WarningSeconds -lt 0) { $WarningSeconds = 0 }
-    if ($WarningSeconds -gt 300) { $WarningSeconds = 300 }
-
-    $SaltBytes = New-Object byte[] 16
-    $Rng = New-Object System.Security.Cryptography.RNGCryptoServiceProvider
-    try {
-        $Rng.GetBytes($SaltBytes)
-    }
-    finally {
-        $Rng.Dispose()
-    }
-
-    $Iterations = 100000
-    $PinBytes = [System.Text.Encoding]::UTF8.GetBytes($PlainPin)
-    $Kdf = New-Object System.Security.Cryptography.Rfc2898DeriveBytes($PinBytes, $SaltBytes, $Iterations)
-    try {
-        $HashBytes = $Kdf.GetBytes(32)
-    }
-    finally {
-        $Kdf.Dispose()
-    }
-
-    $SaltB64 = [Convert]::ToBase64String($SaltBytes)
-    $HashB64 = [Convert]::ToBase64String($HashBytes)
-
-    $IniContent = @"
-# Vidyasagar EyeCare Configuration
-# Edit via Install.bat or Instructor Settings (Administrator required).
-
-org_name=Vidyasagar Academy
-break_title=Time to Rest Your Eyes
-break_message=Look at something far away (20+ feet) and blink slowly.
-work_minutes=$WorkMinutes
-warning_seconds=$WarningSeconds
-break_seconds=$BreakSeconds
-idle_pause_seconds=180
-idle_reset_seconds=300
-play_sound=false
-hotkey=Ctrl+Alt+Shift+E
-
-# Instructor PIN hash (PBKDF2-SHA1). Never store plaintext PIN here.
-pin_salt=$SaltB64
-pin_hash=$HashB64
-pin_iterations=$Iterations
-"@
-
-    $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-    [System.IO.File]::WriteAllText($TargetCfg, $IniContent, $Utf8NoBom)
-    $UsedConfigSource = 'generated'
-}
-
-# Restrict write access so standard student accounts cannot alter config or delete the exe
+# Restrict write access so standard student accounts cannot delete the exe
 # SIDs: S-1-5-18 = SYSTEM, S-1-5-32-544 = Administrators, S-1-5-32-545 = Users
 & icacls.exe $InstallDir /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX" | Out-Null
-& icacls.exe $DataDir /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX" | Out-Null
+if (Test-Path $DataDir) {
+    & icacls.exe $DataDir /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX" | Out-Null
+}
 
 # Register logon Scheduled Task for ALL users (standard + Admin, zero UAC prompt, no 72h kill limit)
 $TaskXml = @"
@@ -223,12 +125,8 @@ if (-not $NoStart) {
 }
 
 Write-Host ''
-Write-Host 'Installation complete!' -ForegroundColor Green
-Write-Host "  Program       : $TargetExe"
-Write-Host "  Config        : $TargetCfg (source: $UsedConfigSource)"
-Write-Host "  Auto-start    : Scheduled Task '\$TaskName' (All users, Admin & standard)"
-Write-Host '  Hotkey        : Ctrl+Alt+Shift+E (or double-click tray icon)'
-Write-Host ''
-Write-Host 'Tip for deploying to remaining lab PCs:' -ForegroundColor Yellow
-Write-Host "  Copy $TargetCfg into your USB folder next to Install.bat"
-Write-Host '  so every PC reuses the exact same settings and hashed PIN.'
+Write-Host 'Installed and running!' -ForegroundColor Green
+Write-Host "  Program    : $TargetExe"
+Write-Host "  Settings   : $(if ($CopiedCfg) { $TargetCfg } else { 'Built-in defaults (20 min work, 30s warning, 60s lock)' })"
+Write-Host "  Auto-start : Every login (Admin and standard users)"
+Write-Host '  Emergency  : Ctrl+Alt+Shift+E ends an active break early'

@@ -10,16 +10,13 @@ namespace VidyasagarEyeCare
 {
     internal sealed class TrayAppContext : ApplicationContext
     {
-        private const int HotkeyId = 0x5641;
-
-        private AppConfig _config;
+        private readonly AppConfig _config;
         private readonly bool _testMode;
         private readonly EyeCareController _controller;
-        private readonly PinGuard _pinGuard;
         private readonly Control _uiInvoker;
-        private readonly HotkeyWindow _hotkeyWindow;
         private readonly NotifyIcon _trayIcon;
         private readonly ToolStripMenuItem _statusMenuItem;
+        private readonly ToolStripMenuItem _pauseMenuItem;
         private readonly Icon _activeIcon;
         private readonly Icon _pausedIcon;
         private readonly WarningToast _toast;
@@ -27,12 +24,10 @@ namespace VidyasagarEyeCare
         private readonly Timer _topMostTimer;
         private readonly Stopwatch _stopwatch;
         private readonly List<OverlayForm> _overlays;
+        private readonly KeyboardHook _hook;
 
-        private KeyboardHook _hook;
         private IntPtr _savedForegroundHwnd;
-        private bool _dialogOpen;
         private bool _disposed;
-        private bool _hotkeyRegistered;
         private int _lastTooltipSec = -1;
         private EyeCareState _lastTooltipState;
 
@@ -41,7 +36,6 @@ namespace VidyasagarEyeCare
             _config = config;
             _testMode = testMode;
             _controller = new EyeCareController(config, testMode, DateTime.UtcNow);
-            _pinGuard = new PinGuard();
             _overlays = new List<OverlayForm>();
 
             _uiInvoker = new Control();
@@ -57,25 +51,57 @@ namespace VidyasagarEyeCare
             _statusMenuItem = new ToolStripMenuItem("Starting...");
             _statusMenuItem.Enabled = false;
 
-            ToolStripMenuItem controlsItem = new ToolStripMenuItem("Instructor Controls...");
-            controlsItem.Click += delegate { RequestInstructorDialog(); };
+            ToolStripMenuItem breakNowItem = new ToolStripMenuItem("Take Break Now");
+            breakNowItem.Click += delegate
+            {
+                Logger.Write("INFO", "Break triggered from tray menu.");
+                ApplyTransition(_controller.TriggerBreakNow(DateTime.UtcNow));
+            };
+
+            _pauseMenuItem = new ToolStripMenuItem("Pause 1 Hour");
+            _pauseMenuItem.Click += delegate
+            {
+                if (_controller.State == EyeCareState.PausedByInstructor)
+                {
+                    Logger.Write("INFO", "Resumed from tray menu.");
+                    ApplyTransition(_controller.Resume(DateTime.UtcNow));
+                }
+                else
+                {
+                    Logger.Write("INFO", "Paused 1 hour from tray menu.");
+                    ApplyTransition(_controller.Pause(TimeSpan.FromHours(1), DateTime.UtcNow));
+                }
+            };
+
+            ToolStripMenuItem exitItem = new ToolStripMenuItem("Exit");
+            exitItem.Click += delegate
+            {
+                Logger.Write("INFO", "Exited from tray menu.");
+                ExitThread();
+            };
 
             ContextMenuStrip menu = new ContextMenuStrip();
             menu.Items.Add(_statusMenuItem);
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add(controlsItem);
+            menu.Items.Add(breakNowItem);
+            menu.Items.Add(_pauseMenuItem);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(exitItem);
 
             _trayIcon = new NotifyIcon();
             _trayIcon.Icon = _activeIcon;
             _trayIcon.ContextMenuStrip = menu;
             _trayIcon.Visible = true;
-            _trayIcon.DoubleClick += delegate { RequestInstructorDialog(); };
 
             _toast = new WarningToast();
 
-            _hotkeyWindow = new HotkeyWindow(delegate { RequestInstructorDialog(); });
-            RebuildHook();
-            RegisterGlobalHotkey();
+            _hook = new KeyboardHook(_config.GetHotkeyChord(), delegate
+            {
+                if (!_disposed && _uiInvoker.IsHandleCreated)
+                {
+                    _uiInvoker.BeginInvoke(new MethodInvoker(UnlockBreakEarly));
+                }
+            });
 
             _stopwatch = Stopwatch.StartNew();
 
@@ -94,54 +120,22 @@ namespace VidyasagarEyeCare
 
             UpdateTrayStatus();
             Logger.Write("INFO", string.Format(
-                "Started (mode={0}, config={1}, work={2}m, break={3}s, warn={4}s, pinValid={5})",
+                "Started (mode={0}, config={1}, work={2}m, break={3}s, warn={4}s)",
                 testMode ? "TEST" : "NORMAL",
                 string.IsNullOrEmpty(config.SourcePath) ? "defaults" : config.SourcePath,
                 config.WorkMinutes,
                 config.BreakSeconds,
-                config.WarningSeconds,
-                config.HasValidPin));
+                config.WarningSeconds));
         }
 
-        private void RebuildHook()
+        private void UnlockBreakEarly()
         {
-            if (_hook != null)
+            if (_disposed || _controller.State != EyeCareState.LockedBreak)
             {
-                _hook.Uninstall();
-                _hook.Dispose();
-                _hook = null;
+                return;
             }
-            _hook = new KeyboardHook(_config.GetHotkeyChord(), delegate
-            {
-                if (!_disposed && _uiInvoker.IsHandleCreated)
-                {
-                    _uiInvoker.BeginInvoke(new MethodInvoker(RequestInstructorDialog));
-                }
-            });
-        }
-
-        private void RegisterGlobalHotkey()
-        {
-            UnregisterGlobalHotkey();
-            HotkeyChord chord = _config.GetHotkeyChord();
-            _hotkeyRegistered = NativeMethods.RegisterHotKey(
-                _hotkeyWindow.Handle,
-                HotkeyId,
-                chord.GetWin32Modifiers(),
-                (uint)chord.Key);
-            if (!_hotkeyRegistered)
-            {
-                Logger.Write("WARN", "Could not register global hotkey: " + chord.RawText);
-            }
-        }
-
-        private void UnregisterGlobalHotkey()
-        {
-            if (_hotkeyRegistered && _hotkeyWindow != null)
-            {
-                NativeMethods.UnregisterHotKey(_hotkeyWindow.Handle, HotkeyId);
-                _hotkeyRegistered = false;
-            }
+            Logger.Write("INFO", "Break ended early via hotkey.");
+            ApplyTransition(_controller.UnlockBreakEarly(DateTime.UtcNow));
         }
 
         private void OnTick(object sender, EventArgs e)
@@ -177,9 +171,9 @@ namespace VidyasagarEyeCare
                 {
                     _toast.ShowOrUpdate((int)Math.Ceiling(res.RemainingSeconds), _config.OrgName, _testMode);
                 }
-                else
+                else if (_toast.Visible)
                 {
-                    if (_toast.Visible) _toast.Hide();
+                    _toast.Hide();
                 }
 
                 if (res.CurrentState == EyeCareState.LockedBreak)
@@ -187,14 +181,9 @@ namespace VidyasagarEyeCare
                     EnterLockedBreak();
                 }
 
-                if (res.CurrentState == EyeCareState.PausedByInstructor || res.CurrentState == EyeCareState.IdlePaused)
-                {
-                    _trayIcon.Icon = _pausedIcon;
-                }
-                else
-                {
-                    _trayIcon.Icon = _activeIcon;
-                }
+                bool showPaused = (res.CurrentState == EyeCareState.PausedByInstructor || res.CurrentState == EyeCareState.IdlePaused);
+                _trayIcon.Icon = showPaused ? _pausedIcon : _activeIcon;
+                _pauseMenuItem.Text = (res.CurrentState == EyeCareState.PausedByInstructor) ? "Resume Breaks" : "Pause 1 Hour";
             }
 
             if (res.PlayBreakStartSound || res.PlayBreakEndSound)
@@ -244,7 +233,7 @@ namespace VidyasagarEyeCare
                 sec = rem.HasValue ? (int)Math.Ceiling(rem.Value) : -1;
                 text = rem.HasValue
                     ? string.Format("Paused ({0} left)", FormatTime(sec))
-                    : "Paused until resumed";
+                    : "Paused";
             }
             else if (state == EyeCareState.IdlePaused)
             {
@@ -275,7 +264,6 @@ namespace VidyasagarEyeCare
             _lastTooltipSec = sec;
 
             if (_testMode) text += " [TEST]";
-            if (!_config.HasValidPin) text += " [PIN INVALID]";
 
             _statusMenuItem.Text = text;
             string tooltip = "Vidyasagar EyeCare — " + text;
@@ -294,8 +282,6 @@ namespace VidyasagarEyeCare
 
         private void EnterLockedBreak()
         {
-            UnregisterGlobalHotkey();
-            _hook.PinDialogOpen = _dialogOpen;
             if (!_hook.Install())
             {
                 Logger.Write("WARN", "Failed to install WH_KEYBOARD_LL hook.");
@@ -307,16 +293,8 @@ namespace VidyasagarEyeCare
         private void ExitLockedBreak()
         {
             _topMostTimer.Stop();
-            if (_hook != null)
-            {
-                _hook.PinDialogOpen = false;
-                _hook.Uninstall();
-            }
+            _hook.Uninstall();
             CloseOverlays();
-            if (!_disposed)
-            {
-                RegisterGlobalHotkey();
-            }
         }
 
         private void BuildOverlays()
@@ -358,7 +336,7 @@ namespace VidyasagarEyeCare
 
         private void OnEnforceTopMost(object sender, EventArgs e)
         {
-            if (_disposed || _dialogOpen || _controller.State != EyeCareState.LockedBreak)
+            if (_disposed || _controller.State != EyeCareState.LockedBreak)
             {
                 return;
             }
@@ -414,109 +392,9 @@ namespace VidyasagarEyeCare
             }
         }
 
-        private void RequestInstructorDialog()
-        {
-            if (_disposed || _dialogOpen) return;
-
-            _dialogOpen = true;
-            bool duringBreak = (_controller.State == EyeCareState.LockedBreak);
-            if (_hook != null) _hook.PinDialogOpen = true;
-
-            try
-            {
-                using (PinPromptForm pinForm = new PinPromptForm(_config, _pinGuard, duringBreak))
-                {
-                    if (pinForm.ShowDialog() != DialogResult.OK)
-                    {
-                        return;
-                    }
-                }
-
-                // Authenticated instructor controls
-                using (InstructorControlForm ctrlForm = new InstructorControlForm(_controller.State, _statusMenuItem.Text))
-                {
-                    if (ctrlForm.ShowDialog() != DialogResult.OK)
-                    {
-                        return;
-                    }
-
-                    HandleInstructorAction(ctrlForm.SelectedAction);
-                }
-            }
-            finally
-            {
-                _dialogOpen = false;
-                if (_hook != null) _hook.PinDialogOpen = false;
-                if (_controller.State == EyeCareState.LockedBreak && !_disposed)
-                {
-                    OnEnforceTopMost(null, EventArgs.Empty);
-                }
-            }
-        }
-
-        private void HandleInstructorAction(InstructorAction action)
-        {
-            DateTime now = DateTime.UtcNow;
-            switch (action)
-            {
-                case InstructorAction.UnlockNow:
-                    Logger.Write("INFO", "Instructor unlocked break early.");
-                    ApplyTransition(_controller.UnlockBreakEarly(now));
-                    break;
-                case InstructorAction.Pause30:
-                    Logger.Write("INFO", "Instructor paused for 30 minutes.");
-                    ApplyTransition(_controller.Pause(TimeSpan.FromMinutes(30), now));
-                    break;
-                case InstructorAction.Pause60:
-                    Logger.Write("INFO", "Instructor paused for 60 minutes.");
-                    ApplyTransition(_controller.Pause(TimeSpan.FromMinutes(60), now));
-                    break;
-                case InstructorAction.Pause120:
-                    Logger.Write("INFO", "Instructor paused for 120 minutes.");
-                    ApplyTransition(_controller.Pause(TimeSpan.FromMinutes(120), now));
-                    break;
-                case InstructorAction.PauseIndefinite:
-                    Logger.Write("INFO", "Instructor paused until resumed.");
-                    ApplyTransition(_controller.Pause(null, now));
-                    break;
-                case InstructorAction.Resume:
-                    Logger.Write("INFO", "Instructor resumed breaks.");
-                    ApplyTransition(_controller.Resume(now));
-                    break;
-                case InstructorAction.TriggerBreakNow:
-                    Logger.Write("INFO", "Instructor triggered break now.");
-                    ApplyTransition(_controller.TriggerBreakNow(now));
-                    break;
-                case InstructorAction.OpenSettings:
-                    using (SettingsForm sf = new SettingsForm(_config))
-                    {
-                        if (sf.ShowDialog() == DialogResult.OK && sf.UpdatedConfig != null)
-                        {
-                            _config = sf.UpdatedConfig;
-                            _controller.UpdateConfig(_config, now);
-                            RebuildHook();
-                            if (_controller.State != EyeCareState.LockedBreak)
-                            {
-                                RegisterGlobalHotkey();
-                            }
-                            else
-                            {
-                                _hook.PinDialogOpen = true;
-                                _hook.Install();
-                            }
-                            Logger.Write("INFO", "Instructor updated settings.");
-                        }
-                    }
-                    break;
-                case InstructorAction.ExitApp:
-                    Logger.Write("INFO", "Instructor exited utility.");
-                    ExitThread();
-                    break;
-            }
-        }
-
         public void ForceEmergencyCleanup()
         {
+            _hook.Uninstall();
             ExitLockedBreak();
         }
 
@@ -536,14 +414,8 @@ namespace VidyasagarEyeCare
                 _topMostTimer.Stop();
                 _topMostTimer.Dispose();
 
-                UnregisterGlobalHotkey();
                 ExitLockedBreak();
-                if (_hook != null)
-                {
-                    _hook.Dispose();
-                    _hook = null;
-                }
-                if (_hotkeyWindow != null) _hotkeyWindow.DestroyHandle();
+                _hook.Dispose();
                 if (_toast != null)
                 {
                     _toast.Hide();
@@ -557,26 +429,6 @@ namespace VidyasagarEyeCare
             }
 
             base.Dispose(disposing);
-        }
-
-        private sealed class HotkeyWindow : NativeWindow
-        {
-            private readonly Action _onHotkey;
-
-            public HotkeyWindow(Action onHotkey)
-            {
-                _onHotkey = onHotkey;
-                CreateHandle(new CreateParams());
-            }
-
-            protected override void WndProc(ref Message m)
-            {
-                if (m.Msg == NativeMethods.WM_HOTKEY && _onHotkey != null)
-                {
-                    _onHotkey();
-                }
-                base.WndProc(ref m);
-            }
         }
     }
 }
